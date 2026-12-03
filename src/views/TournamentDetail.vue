@@ -47,7 +47,7 @@
         <el-tab-pane
           v-for="group in groups"
           :key="group.id"
-          :label="cnStage(group.name)"
+          :label="cnStage(group.name, tournament?.name)"
           :name="String(group.id)"
         >
           <div class="stage-inner">
@@ -68,7 +68,7 @@
                 :class="{ active: String(s.id) === activeStage }"
                 @click="selectStage(s.id)"
               >
-                {{ cnStage(s.name) }}
+                {{ cnStage(s.name, tournament?.name) }}
               </button>
             </div>
 
@@ -170,7 +170,8 @@ function mergeStages(stageList) {
   const matches = []
   for (const data of stageList) {
     // 总计里的每局要能看出是哪一天 / 哪一组，所以带上阶段名前缀
-    const prefix = data.stage && data.stage.name ? cnStage(data.stage.name) : ''
+    const prefix =
+      data.stage && data.stage.name ? cnStage(data.stage.name, tournament.value?.name) : ''
     for (const match of data.matches || []) {
       matches.push({
         ...match,

@@ -257,9 +257,12 @@ const STAGE_RULES = [
   [/S[\s-]*STAGE/i, 'S 组阶段'],
 ]
 
-export function cnStage(name) {
+export function cnStage(name, eventName = '') {
   if (!name) return ''
   let s = String(name).toUpperCase().trim()
+  // PGC 2026 的 SURVIVAL STAGE 官方中文叫「生存赛」，其他赛事仍是「突围组」
+  const survivalAsRace =
+    /GLOBAL\s*CHAMPIONSHIP\s*2026/i.test(String(eventName)) && /SURVIVAL/i.test(s)
 
   let day = ''
   const dayMatch = /\s*DAY\s*(\d+)$/.exec(s)
@@ -280,6 +283,7 @@ export function cnStage(name) {
       break
     }
   }
+  if (survivalAsRace) base = '生存赛'
 
   const groups = s.match(/\b[A-Z]\/[A-Z]\b/g)
   if (groups && base !== s) {
