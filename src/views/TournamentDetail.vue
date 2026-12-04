@@ -53,6 +53,7 @@
           <div class="stage-inner">
             <div v-if="group.stages.length > 1" class="stage-switch">
               <button
+                v-if="allowTotal(group)"
                 type="button"
                 class="stage-chip stage-chip--total"
                 :class="{ active: activeStage === TOTAL_STAGE }"
@@ -155,6 +156,14 @@ const stageCache = ref(null)
 
 // 阶段被拆成好几天（或小组赛 A/B/C 组）时，用一个虚拟阶段把它们的对局合起来算总积分
 const TOTAL_STAGE = '__total__'
+
+// PGC 2026 的生存赛每天赛制不同、积分各自独立，四天必须分开看，不能合成总积分。
+// 只对这一场赛事生效，其他赛事的 SURVIVAL STAGE 仍然可以看总积分。
+function allowTotal(group) {
+  const isPgc2026 = /GLOBAL\s*CHAMPIONSHIP\s*2026/i.test(String(tournament.value?.name || ''))
+  if (!isPgc2026) return true
+  return !/SURVIVAL/i.test(String(group && group.name ? group.name : ''))
+}
 
 async function loadStage(stageId) {
   const key = String(stageId)
