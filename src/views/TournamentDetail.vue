@@ -59,7 +59,7 @@
                 :class="{ active: activeStage === TOTAL_STAGE }"
                 @click="selectTotal"
               >
-                总积分
+                {{ totalLabel(group) }}
               </button>
               <button
                 v-for="s in group.stages"
@@ -76,7 +76,10 @@
             <div v-loading="stageLoading">
               <template v-if="stageData">
                 <div class="zs-section">
-                  <h3 class="zs-section-title">阶段总榜</h3>
+                  <h3 class="zs-section-title">
+                    阶段总榜
+                    <span v-if="showWinnerHint" class="section-hint">（不含前四天第一名队伍）</span>
+                  </h3>
                   <div class="zs-card table-wrap">
                     <StandingTable :rows="stageData.standings" />
                   </div>
@@ -109,7 +112,7 @@
 
               <el-empty
                 v-else-if="!stageLoading"
-                description="该阶段暂无比赛数据"
+                description="暂无数据"
               />
             </div>
           </div>
@@ -117,12 +120,12 @@
       </el-tabs>
     </div>
 
-    <el-empty v-else-if="!loading" description="该赛事暂无阶段数据" />
+    <el-empty v-else-if="!loading" description="暂无数据" />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   api,
@@ -157,13 +160,102 @@ const stageCache = ref(null)
 // 阶段被拆成好几天（或小组赛 A/B/C 组）时，用一个虚拟阶段把它们的对局合起来算总积分
 const TOTAL_STAGE = '__total__'
 
-// PGC 2026 的生存赛每天赛制不同、积分各自独立，四天必须分开看，不能合成总积分。
-// 只对这一场赛事生效，其他赛事的 SURVIVAL STAGE 仍然可以看总积分。
-function allowTotal(group) {
-  const isPgc2026 = /GLOBAL\s*CHAMPIONSHIP\s*2026/i.test(String(tournament.value?.name || ''))
-  if (!isPgc2026) return true
-  return !/SURVIVAL/i.test(String(group && group.name ? group.name : ''))
+// PGC 2026 生存赛赛制：共 5 天。
+//   第 1~4 天：每天第一名直接晋级总决赛（不参与后续生存赛）
+//   第 5 天   ：生存赛决赛，取前四天总积分前 16（已晋级的 4 支除外）
+// 所以生存赛界面要 6 个入口：第1天 / 第2天 / 第3天 / 第4天 / 前四天总积分 / 生存赛决赛
+const SURVIVAL_FINAL_NAME = '生存赛决赛'
+
+function isPgc2026() {
+  return /GLOBAL\s*CHAMPIONSHIP\s*2026/i.test(String(tournament.value?.name || ''))
 }
+
+// 生存赛本身（不含 "Survival Stage Final"）
+function isPgcSurvival(group) {
+  if (!isPgc2026()) return false
+  const name = String(group && group.name ? group.name : '')
+  return /SURVIVAL/i.test(name) && !/FINAL/i.test(name)
+}
+
+function allowTotal(group) {
+  if (isPgcSurvival(group)) return true // 前四天要累计
+  if (isPgc2026() && /SURVIVAL/i.test(String(group && group.name ? group.name : ''))) return false
+  return true
+}
+
+function totalLabel(group) {
+  return isPgcSurvival(group) ? '前四天总积分' : '总积分'
+}
+
+// PGC 2026 的累计只算前四天，不把生存赛决赛算进去
+function totalStages(group) {
+  if (!isPgcSurvival(group)) return group.stages
+  return group.stages.filter((s) => s.name !== SURVIVAL_FINAL_NAME)
+}
+
+// 把 "Survival Stage Final" 的小阶段并进「生存赛」，合并后就是第 6 个入口
+function mergeSurvivalFinal(list) {
+  if (!isPgc2026() || !Array.isArray(list)) return list
+  const surv = list.find((g) => /^survival\s*stage$/i.test(String(g.name || '').trim()))
+  const fin = list.find((g) => /^survival\s*stage\s*final$/i.test(String(g.name || '').trim()))
+  if (!surv || !fin || !fin.stages || !fin.stages.length) return list
+  surv.stages = [
+    ...surv.stages,
+    ...fin.stages.map((s) => ({ ...s, name: SURVIVAL_FINAL_NAME })),
+  ]
+  return list.filter((g) => g !== fin)
+}
+
+// PGC 2026 生存赛固定 6 个入口，缺的先用占位补齐（点开显示「暂无数据」）
+const PGC_SURVIVAL_SLOTS = ['Day 1', 'Day 2', 'Day 3', 'Day 4', SURVIVAL_FINAL_NAME]
+
+function fillPgcSurvivalSlots(group) {
+  if (!isPgcSurvival(group) || !group || !Array.isArray(group.stages)) return group
+  const byName = new Map()
+  for (const s of group.stages) {
+    byName.set(String(s.name || '').trim().toLowerCase(), s)
+  }
+  group.stages = PGC_SURVIVAL_SLOTS.map(
+    (name) => byName.get(name.toLowerCase()) || { id: `pgc-slot-${name}`, name, empty: true },
+  )
+  return group
+}
+
+// 当天冠军（有 rank 就用 rank，没有就按当天各局总分累加取最高）
+function dayChampion(data) {
+  const standings = (data && data.standings) || []
+  const first = standings.find((r) => Number(r.rank) === 1)
+  if (first) return first.team_name
+  if (standings.length) {
+    let best = standings[0]
+    for (const row of standings) {
+      if ((row.total_score || 0) > (best.total_score || 0)) best = row
+    }
+    return best.team_name
+  }
+  const totals = new Map()
+  for (const match of (data && data.matches) || []) {
+    for (const row of match.standings || []) {
+      totals.set(row.team_name, (totals.get(row.team_name) || 0) + (row.total_score || 0))
+    }
+  }
+  let bestName = null
+  let bestScore = -Infinity
+  for (const [name, score] of totals) {
+    if (score > bestScore) {
+      bestScore = score
+      bestName = name
+    }
+  }
+  return bestName
+}
+
+// 只有「PGC 2026 生存赛的前四天总积分」才排除每天的第一名
+const showWinnerHint = computed(() => {
+  if (activeStage.value !== TOTAL_STAGE) return false
+  const group = groups.value.find((g) => String(g.id) === activeGroup.value)
+  return !!group && isPgcSurvival(group)
+})
 
 async function loadStage(stageId) {
   const key = String(stageId)
@@ -174,9 +266,17 @@ async function loadStage(stageId) {
   return data
 }
 
-function mergeStages(stageList) {
+function mergeStages(stageList, excludeChampions = false) {
   const teams = new Map()
   const matches = []
+  // PGC 2026 前四天总积分：每天的第一名已直接晋级，不参与后续累计
+  const champions = new Set()
+  if (excludeChampions) {
+    for (const data of stageList) {
+      const name = dayChampion(data)
+      if (name) champions.add(name)
+    }
+  }
   for (const data of stageList) {
     // 总计里的每局要能看出是哪一天 / 哪一组，所以带上阶段名前缀
     const prefix =
@@ -186,8 +286,12 @@ function mergeStages(stageList) {
         ...match,
         id: `${data.stage.id}-${match.id}`,
         name: prefix ? `${prefix} · ${cnMatch(match.name)}` : cnMatch(match.name),
+        standings: (match.standings || []).filter(
+          (row) => !excludeChampions || !champions.has(row.team_name),
+        ),
       })
       for (const row of match.standings || []) {
+        if (excludeChampions && champions.has(row.team_name)) continue
         const key = row.team_name
         let cur = teams.get(key)
         if (!cur) {
@@ -226,8 +330,10 @@ async function selectTotal() {
   stageLoading.value = true
   openMatches.value = []
   try {
-    const list = await Promise.all(group.stages.map((s) => loadStage(s.id)))
-    stageData.value = mergeStages(list)
+    // PGC 2026 的生存赛只累计前四天，生存赛决赛单独算；且剔除每天的第一名
+    const stagesOfGroup = totalStages(group).filter((s) => !s.empty)
+    const list = await Promise.all(stagesOfGroup.map((s) => loadStage(s.id)))
+    stageData.value = mergeStages(list, isPgcSurvival(group))
   } catch (err) {
     ElMessage.error(err.message)
     stageData.value = null
@@ -241,6 +347,13 @@ async function selectStage(stageId) {
   const stage = group && group.stages.find((s) => String(s.id) === String(stageId))
   if (!stage) {
     stageData.value = null
+    return
+  }
+  // 占位入口（数据还没抓到）直接显示空状态
+  if (stage.empty) {
+    activeStage.value = String(stage.id)
+    stageData.value = null
+    openMatches.value = []
     return
   }
   activeStage.value = String(stage.id)
@@ -280,7 +393,8 @@ async function load() {
   try {
     const data = await api.tournament(props.tournamentId)
     tournament.value = data.tournament
-    groups.value = data.groups
+    // PGC 2026：把「生存赛决赛」并进「生存赛」，再用占位补齐 6 个入口
+    groups.value = (mergeSurvivalFinal(data.groups) || []).map(fillPgcSurvivalSlots)
     stageCache.value = data.stages || null
     if (groups.value.length) {
       activeGroup.value = String(groups.value[0].id)
@@ -308,6 +422,13 @@ watch(() => props.tournamentId, load)
   padding: 22px;
   margin-bottom: 22px;
   align-items: center;
+}
+
+.section-hint {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--zs-sub);
 }
 
 .hero-img {
