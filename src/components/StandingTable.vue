@@ -6,11 +6,13 @@
       stripe
       :header-cell-style="headerStyle"
       :cell-style="cellStyle"
+      :row-class-name="rowClassName"
       empty-text="暂无比赛数据"
     >
-      <el-table-column label="#" width="64" align="center">
+      <el-table-column label="#" :width="rankWidth" align="center">
         <template #default="{ row }">
-          <span :class="['rank', rankClass(row.rank)]">{{ row.rank }}</span>
+          <span v-if="isAdvanced(row)" class="badge-advanced">{{ row.advanced_label }}</span>
+          <span v-else :class="['rank', rankClass(row.rank)]">{{ row.rank }}</span>
         </template>
       </el-table-column>
 
@@ -54,11 +56,29 @@
 </template>
 
 <script setup>
-import { reactive } from 'vue'
+import { reactive, computed } from 'vue'
 
-defineProps({
+const props = defineProps({
   rows: { type: Array, default: () => [] },
+  // 末尾几行已经是淘汰队伍（标红）
+  eliminatedCount: { type: Number, default: 0 },
+  // 序号列宽度：需要显示「第1天晋级」徽章的表格传大一点
+  rankWidth: { type: Number, default: 64 },
 })
+
+// 行里带 advanced_label（如「第1天晋级」）就算已晋级
+function isAdvanced(row) {
+  return !!row.advanced_label
+}
+
+function rowClassName({ row, rowIndex }) {
+  if (isAdvanced(row)) return 'row--advanced'
+  const total = props.rows.length
+  if (props.eliminatedCount > 0 && rowIndex >= total - props.eliminatedCount) {
+    return 'row--eliminated'
+  }
+  return ''
+}
 
 const headerStyle = {
   background: '#f8fafc',
@@ -96,6 +116,51 @@ function rankClass(rank) {
 <style scoped>
 .standing-table {
   width: 100%;
+}
+
+/* 已晋级（每天第一名）的行：淡绿底 + 「已晋级」徽章（占据序号列） */
+:deep(.el-table__row.row--advanced),
+:deep(.el-table__row.row--advanced > td.el-table__cell) {
+  background: #ecfdf5 !important;
+}
+
+:deep(.el-table__row.row--advanced:hover > td.el-table__cell) {
+  background: #d1fae5 !important;
+}
+
+/* 已经淘汰的行：红色背景保持，文字改黑色 */
+:deep(.el-table__row.row--eliminated > td.el-table__cell) {
+  background: #fef2f2 !important;
+}
+
+:deep(.el-table__row.row--eliminated:hover > td.el-table__cell) {
+  background: #fee2e2 !important;
+}
+
+:deep(.el-table__row.row--eliminated > td.el-table__cell .cell),
+:deep(.el-table__row.row--eliminated .team-name),
+:deep(.el-table__row.row--eliminated .rank),
+:deep(.el-table__row.row--eliminated .score-total),
+:deep(.el-table__row.row--eliminated .wwcd),
+:deep(.el-table__row.row--eliminated .muted) {
+  color: #111827 !important;
+}
+
+:deep(.el-table__row.row--eliminated .rank) {
+  background: #fee2e2 !important;
+}
+
+.badge-advanced {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: #047857;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
 }
 
 .rank {

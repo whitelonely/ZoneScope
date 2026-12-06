@@ -75,13 +75,23 @@
 
             <div v-loading="stageLoading">
               <template v-if="stageData">
+                <div v-if="stageData.advanced && stageData.advanced.length" class="zs-section">
+                  <h3 class="zs-section-title">已晋级</h3>
+                  <div class="zs-card table-wrap">
+                    <StandingTable :rows="stageData.advanced" :rank-width="104" />
+                  </div>
+                </div>
+
                 <div class="zs-section">
                   <h3 class="zs-section-title">
                     阶段总榜
                     <span v-if="showWinnerHint" class="section-hint">（不含前四天第一名队伍）</span>
                   </h3>
                   <div class="zs-card table-wrap">
-                    <StandingTable :rows="stageData.standings" />
+                    <StandingTable
+                      :rows="stageData.standings"
+                      :eliminated-count="showWinnerHint ? 4 : 0"
+                    />
                   </div>
                 </div>
 
@@ -270,11 +280,14 @@ function mergeStages(stageList, excludeChampions = false) {
   const teams = new Map()
   const matches = []
   // PGC 2026 前四天总积分：每天的第一名已直接晋级，不参与后续累计
-  const champions = new Set()
+  const champions = new Map() // 队名 -> 「第1天晋级」
   if (excludeChampions) {
     for (const data of stageList) {
       const name = dayChampion(data)
-      if (name) champions.add(name)
+      if (name && !champions.has(name)) {
+        const day = data.stage && data.stage.name ? cnStage(data.stage.name, tournament.value?.name) : ''
+        champions.set(name, day ? `${day}晋级` : '已晋级')
+      }
     }
   }
   for (const data of stageList) {
@@ -286,12 +299,9 @@ function mergeStages(stageList, excludeChampions = false) {
         ...match,
         id: `${data.stage.id}-${match.id}`,
         name: prefix ? `${prefix} · ${cnMatch(match.name)}` : cnMatch(match.name),
-        standings: (match.standings || []).filter(
-          (row) => !excludeChampions || !champions.has(row.team_name),
-        ),
       })
       for (const row of match.standings || []) {
-        if (excludeChampions && champions.has(row.team_name)) continue
+        // 所有队伍都先累加，最后再把每天的第一名单独拆出去
         const key = row.team_name
         let cur = teams.get(key)
         if (!cur) {
@@ -314,13 +324,31 @@ function mergeStages(stageList, excludeChampions = false) {
       }
     }
   }
+  // 每天的第一名单独成一块（已晋级），不计入阶段总榜
+  const advanced = []
+  if (excludeChampions && champions.size) {
+    for (const [name, label] of champions) {
+      const row = teams.get(name)
+      if (row) {
+        row.advanced_label = label
+        advanced.push(row)
+        teams.delete(name)
+      }
+    }
+    advanced.sort(
+      (a, b) => b.total_score - a.total_score || b.wwcd - a.wwcd || b.kills - a.kills,
+    )
+    advanced.forEach((row, index) => {
+      row.rank = index + 1
+    })
+  }
   const standings = [...teams.values()].sort(
     (a, b) => b.total_score - a.total_score || b.wwcd - a.wwcd || b.kills - a.kills,
   )
   standings.forEach((row, index) => {
     row.rank = index + 1
   })
-  return { standings, matches }
+  return { standings, matches, advanced }
 }
 
 async function selectTotal() {
