@@ -4,6 +4,7 @@
       :data="rows"
       size="default"
       stripe
+      :show-header="showHeader"
       :header-cell-style="headerStyle"
       :cell-style="cellStyle"
       :row-class-name="rowClassName"
@@ -11,7 +12,8 @@
     >
       <el-table-column label="#" :width="rankWidth" align="center">
         <template #default="{ row }">
-          <span v-if="isAdvanced(row)" class="badge-advanced">{{ row.advanced_label }}</span>
+          <span v-if="reasonColumn" class="badge-advanced">直进队伍</span>
+          <span v-else-if="isAdvanced(row)" class="badge-advanced">{{ row.advanced_label }}</span>
           <span v-else :class="['rank', rankClass(row.rank)]">{{ row.rank }}</span>
         </template>
       </el-table-column>
@@ -35,22 +37,32 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="吃鸡数" width="96" align="center">
-        <template #default="{ row }">
-          <span v-if="row.wwcd" class="wwcd"><svg class="wwcd-icon" viewBox="0 0 48 48" aria-hidden="true"><defs><mask :id="maskIdFor(row)"><g fill="none"><path stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M4 36h40l-5 8H9z" /><path fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M11 30v6h26v-5c0-6-3-8-3-8c2-2.5 3-6 0-8s-5.5 0-7 2c0 0-16-2-16 13" /><path stroke="#000" stroke-linecap="round" stroke-width="4" d="M21 24s-1 .5-2 2s-1 3-1 3" /><path stroke="#fff" stroke-width="4" d="m39 9l-5 6" /><circle cx="38.356" cy="7.483" r="2.5" fill="#fff" transform="rotate(35.072 38.356 7.483)" /><circle cx="40.811" cy="9.206" r="2.5" fill="#fff" transform="rotate(35.072 40.81 9.206)" /></g></mask></defs><path fill="currentColor" d="M0 0h48v48H0z" :mask="'url(#' + maskIdFor(row) + ')'" /></svg><span class="wwcd-num">{{ row.wwcd }}</span></span>
-          <span v-else class="muted">—</span>
-        </template>
-      </el-table-column>
+      <template v-if="reasonColumn">
+        <el-table-column label="直进原因" width="368" align="center">
+          <template #default="{ row }">
+            <span class="reason-text">{{ row.reason }}</span>
+          </template>
+        </el-table-column>
+      </template>
 
-      <el-table-column label="排名分" prop="place_score" width="88" align="center" />
+      <template v-else>
+        <el-table-column label="吃鸡数" width="96" align="center">
+          <template #default="{ row }">
+            <span v-if="row.wwcd" class="wwcd"><svg class="wwcd-icon" viewBox="0 0 48 48" aria-hidden="true"><defs><mask :id="maskIdFor(row)"><g fill="none"><path stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M4 36h40l-5 8H9z" /><path fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M11 30v6h26v-5c0-6-3-8-3-8c2-2.5 3-6 0-8s-5.5 0-7 2c0 0-16-2-16 13" /><path stroke="#000" stroke-linecap="round" stroke-width="4" d="M21 24s-1 .5-2 2s-1 3-1 3" /><path stroke="#fff" stroke-width="4" d="m39 9l-5 6" /><circle cx="38.356" cy="7.483" r="2.5" fill="#fff" transform="rotate(35.072 38.356 7.483)" /><circle cx="40.811" cy="9.206" r="2.5" fill="#fff" transform="rotate(35.072 40.81 9.206)" /></g></mask></defs><path fill="currentColor" d="M0 0h48v48H0z" :mask="'url(#' + maskIdFor(row) + ')'" /></svg><span class="wwcd-num">{{ row.wwcd }}</span></span>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="淘汰分" prop="kills" width="88" align="center" />
+        <el-table-column label="排名分" prop="place_score" width="88" align="center" />
 
-      <el-table-column label="总积分" width="96" align="center">
-        <template #default="{ row }">
-          <span class="score-total">{{ row.total_score }}</span>
-        </template>
-      </el-table-column>
+        <el-table-column label="淘汰分" prop="kills" width="88" align="center" />
+
+        <el-table-column label="总积分" width="96" align="center">
+          <template #default="{ row }">
+            <span class="score-total">{{ row.total_score }}</span>
+          </template>
+        </el-table-column>
+      </template>
     </el-table>
   </div>
 </template>
@@ -62,8 +74,13 @@ const props = defineProps({
   rows: { type: Array, default: () => [] },
   // 末尾几行已经是淘汰队伍（标红）
   eliminatedCount: { type: Number, default: 0 },
+  // 前几行是晋级队伍（淡绿底，但不显示「第X天晋级」徽章）
+  highlightTopCount: { type: Number, default: 0 },
   // 序号列宽度：需要显示「第1天晋级」徽章的表格传大一点
   rankWidth: { type: Number, default: 64 },
+  // 简洁模式：无表头、无序号/分数列，只显示「战队 + 原因」
+  reasonColumn: { type: Boolean, default: false },
+  showHeader: { type: Boolean, default: true },
 })
 
 // 行里带 advanced_label（如「第1天晋级」）就算已晋级
@@ -73,6 +90,7 @@ function isAdvanced(row) {
 
 function rowClassName({ row, rowIndex }) {
   if (isAdvanced(row)) return 'row--advanced'
+  if (props.highlightTopCount > 0 && rowIndex < props.highlightTopCount) return 'row--advanced'
   const total = props.rows.length
   if (props.eliminatedCount > 0 && rowIndex >= total - props.eliminatedCount) {
     return 'row--eliminated'
@@ -248,6 +266,13 @@ function rankClass(rank) {
   height: 20px;
   flex-shrink: 0;
   color: #d97706;
+}
+
+.reason-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
 }
 
 .muted {

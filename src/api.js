@@ -40,6 +40,13 @@ export const api = {
     return { regions: idx.regions || [], years: idx.years || [] }
   },
 
+  // 规范队名 -> 队标，给没有榜单数据的队伍（比如直进队伍）用
+  teamLogos: async () => {
+    if (!STATIC_MODE) return request('/team-logos/')
+    const idx = await loadIndex()
+    return idx.team_logos || {}
+  },
+
   tournaments: async (params = {}) => {
     if (!STATIC_MODE) return request('/tournaments/', params)
     const idx = await loadIndex()

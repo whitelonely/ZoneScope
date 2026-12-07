@@ -53,6 +53,15 @@
           <div class="stage-inner">
             <div v-if="group.stages.length > 1" class="stage-switch">
               <button
+                v-if="isPgcSurvival(group)"
+                type="button"
+                class="stage-chip stage-chip--bold"
+                :class="{ active: activeStage === ADVANCED_STAGE }"
+                @click="selectAdvanced"
+              >
+                已晋级队伍
+              </button>
+              <button
                 v-if="allowTotal(group)"
                 type="button"
                 class="stage-chip stage-chip--total"
@@ -75,27 +84,47 @@
 
             <div v-loading="stageLoading">
               <template v-if="stageData">
-                <div v-if="stageData.advanced && stageData.advanced.length" class="zs-section">
+                <div
+                  v-if="
+                    (showWinnerHint || isAdvancedView) &&
+                    stageData.advanced &&
+                    stageData.advanced.length
+                  "
+                  class="zs-section"
+                >
                   <h3 class="zs-section-title">已晋级</h3>
                   <div class="zs-card table-wrap">
-                    <StandingTable :rows="stageData.advanced" :rank-width="104" />
+                    <StandingTable :rows="stageData.advanced" :rank-width="128" />
                   </div>
                 </div>
 
-                <div class="zs-section">
-                  <h3 class="zs-section-title">
-                    阶段总榜
-                    <span v-if="showWinnerHint" class="section-hint">（不含前四天第一名队伍）</span>
-                  </h3>
+                <div v-if="stageData.direct && stageData.direct.length" class="zs-section">
+                  <h3 class="zs-section-title">直进队伍</h3>
                   <div class="zs-card table-wrap">
                     <StandingTable
-                      :rows="stageData.standings"
-                      :eliminated-count="showWinnerHint ? 4 : 0"
+                      :rows="stageData.direct"
+                      :reason-column="true"
+                      :rank-width="128"
                     />
                   </div>
                 </div>
 
-                <div class="zs-section">
+                <div v-if="!isAdvancedView" class="zs-section">
+                  <h3 class="zs-section-title">
+                    阶段总榜
+                    <span v-if="showWinnerHint" class="section-hint">（不含前四天第一名队伍）</span>
+                    <span v-else-if="isSurvivalFinalView" class="section-hint">（五天总积分）</span>
+                  </h3>
+                  <div class="zs-card table-wrap">
+                    <StandingTable
+                      :rows="stageData.standings"
+                      :highlight-top-count="standingsTopCount"
+                      :eliminated-count="standingsEliminatedCount"
+                    />
+                  </div>
+                </div>
+
+                <div v-if="!isAdvancedView" class="zs-section">
                   <h3 class="zs-section-title">各局比赛</h3>
                   <el-collapse v-model="openMatches" class="match-collapse">
                     <el-collapse-item
@@ -219,6 +248,18 @@ function mergeSurvivalFinal(list) {
 // PGC 2026 生存赛固定 6 个入口，缺的先用占位补齐（点开显示「暂无数据」）
 const PGC_SURVIVAL_SLOTS = ['Day 1', 'Day 2', 'Day 3', 'Day 4', SURVIVAL_FINAL_NAME]
 
+// PGC 2026 直进总决赛的 8 支队伍（不看生存赛成绩，凭积分/外卡直接进）
+const PGC2026_DIRECT_ENTRIES = [
+  { team: 'Virtus.pro', reason: 'PGS 积分第 1' },
+  { team: 'Team Falcons', reason: 'AM 赛区 PGC 积分第 1' },
+  { team: '17Gaming', reason: 'CN 赛区 PGC 积分第 1' },
+  { team: 'Natus Vincere', reason: 'EMEA 赛区 PGC 积分第 1' },
+  { team: 'DN SOOPers', reason: 'KR 赛区 PGC 积分第 1' },
+  { team: 'Made in Thailand', reason: 'TH 赛区 PGC 积分第 1' },
+  { team: "Anyone's Legend", reason: 'VN 赛区 PGC 积分第 1' },
+  { team: 'S2G Esports', reason: '主办地区外卡战队' },
+]
+
 function fillPgcSurvivalSlots(group) {
   if (!isPgcSurvival(group) || !group || !Array.isArray(group.stages)) return group
   const byName = new Map()
@@ -267,6 +308,52 @@ const showWinnerHint = computed(() => {
   return !!group && isPgcSurvival(group)
 })
 
+const currentGroup = computed(
+  () => groups.value.find((g) => String(g.id) === activeGroup.value) || null,
+)
+
+const currentStage = computed(() => {
+  const group = currentGroup.value
+  if (!group || !group.stages) return null
+  return group.stages.find((s) => String(s.id) === activeStage.value) || null
+})
+
+// PGC 2026 的「生存赛决赛」：16 支队，前 4 名进总决赛，其余淘汰
+const isSurvivalFinalView = computed(() => {
+  const group = currentGroup.value
+  const stage = currentStage.value
+  if (!group || !stage) return false
+  if (!isPgcSurvival(group)) return false
+  return stage.name === SURVIVAL_FINAL_NAME
+})
+
+// 生存赛决赛前 4 名用已晋级的底色
+const isPgcSurvivalDayView = computed(() => {
+  const group = currentGroup.value
+  const stage = currentStage.value
+  if (!group || !stage) return false
+  if (!isPgcSurvival(group)) return false
+  return /^day\s*[1-4]$/i.test(String(stage.name || '').trim())
+})
+
+// 「已晋级队伍」独立入口（8 支 = 天冠军 4 + 决赛前 4）
+const ADVANCED_STAGE = '__advanced__'
+const isAdvancedView = computed(() => activeStage.value === ADVANCED_STAGE)
+
+const standingsTopCount = computed(() => {
+  if (isSurvivalFinalView.value) return 4
+  if (isPgcSurvivalDayView.value) return 1 // 每天的第一名直接晋级，标绿底
+  return 0
+})
+
+const standingsEliminatedCount = computed(() => {
+  if (isSurvivalFinalView.value) {
+    const total = (stageData.value && stageData.value.standings ? stageData.value.standings.length : 0)
+    return Math.max(total - 4, 0)
+  }
+  return showWinnerHint.value ? 4 : 0
+})
+
 async function loadStage(stageId) {
   const key = String(stageId)
   const cached = stageCache.value && stageCache.value[key]
@@ -276,17 +363,24 @@ async function loadStage(stageId) {
   return data
 }
 
-function mergeStages(stageList, excludeChampions = false) {
+// championStageIds：只有这些阶段的第一名才算「已晋级」（生存赛决赛当天不算，它自己也在这张榜里）
+function mergeStages(stageList, excludeChampions = false, championStageIds = null) {
   const teams = new Map()
   const matches = []
   // PGC 2026 前四天总积分：每天的第一名已直接晋级，不参与后续累计
-  const champions = new Map() // 队名 -> 「第1天晋级」
+  const champions = new Map() // 队名 -> { label, order }
   if (excludeChampions) {
     for (const data of stageList) {
+      if (championStageIds && !championStageIds.has(String(data.stage.id))) continue
       const name = dayChampion(data)
       if (name && !champions.has(name)) {
-        const day = data.stage && data.stage.name ? cnStage(data.stage.name, tournament.value?.name) : ''
-        champions.set(name, day ? `${day}晋级` : '已晋级')
+        const raw = data.stage && data.stage.name ? String(data.stage.name) : ''
+        const day = raw ? cnStage(raw, tournament.value?.name) : ''
+        const dayNo = (/\d+/.exec(raw) || [])[0]
+        champions.set(name, {
+          label: day ? `${day}晋级` : '已晋级',
+          order: dayNo ? Number(dayNo) : 99,
+        })
       }
     }
   }
@@ -327,16 +421,22 @@ function mergeStages(stageList, excludeChampions = false) {
   // 每天的第一名单独成一块（已晋级），不计入阶段总榜
   const advanced = []
   if (excludeChampions && champions.size) {
-    for (const [name, label] of champions) {
+    for (const [name, info] of champions) {
       const row = teams.get(name)
       if (row) {
-        row.advanced_label = label
+        row.advanced_label = info.label
+        row.advanced_order = info.order
         advanced.push(row)
         teams.delete(name)
       }
     }
+    // 先按晋级时间（第1天 → 第4天），同一天再按总积分从高到低
     advanced.sort(
-      (a, b) => b.total_score - a.total_score || b.wwcd - a.wwcd || b.kills - a.kills,
+      (a, b) =>
+        (a.advanced_order || 99) - (b.advanced_order || 99) ||
+        b.total_score - a.total_score ||
+        b.wwcd - a.wwcd ||
+        b.kills - a.kills,
     )
     advanced.forEach((row, index) => {
       row.rank = index + 1
@@ -370,6 +470,79 @@ async function selectTotal() {
   }
 }
 
+// 「已晋级队伍」：天冠军（Day1~Day4）+ 五天总积分前 4，共 8 支
+async function selectAdvanced() {
+  const group = currentGroup.value
+  if (!group || !isPgcSurvival(group)) return
+  activeStage.value = ADVANCED_STAGE
+  stageLoading.value = true
+  openMatches.value = []
+  try {
+    const dayStages = group.stages.filter((s) => !s.empty && s.name !== SURVIVAL_FINAL_NAME)
+    const allStages = group.stages.filter((s) => !s.empty)
+    const dayIds = new Set(dayStages.map((s) => String(s.id)))
+    const list = await Promise.all(allStages.map((s) => loadStage(s.id)))
+    const merged = mergeStages(list, true, dayIds)
+    const mergedByName = new Map(merged.advanced.map((row) => [row.team_name, row]))
+
+    // 前四天的队伍只显示他们晋级那天的单天积分
+    const dailyRows = []
+    for (const stageItem of dayStages) {
+      const data = list[allStages.findIndex((s) => String(s.id) === String(stageItem.id))]
+      const champName = dayChampion(data)
+      if (!champName) continue
+      const raw = String(stageItem.name || '')
+      const dayNo = (/\d+/.exec(raw) || [])[0]
+      const dayRow = (data && data.standings ? data.standings : []).find(
+        (row) => row.team_name === champName,
+      )
+      const row = dayRow ? { ...dayRow } : mergedByName.get(champName)
+      if (!row) continue
+      dailyRows.push({
+        ...row,
+        advanced_label: `${cnStage(raw, tournament.value?.name)}晋级`,
+        advanced_order: dayNo ? Number(dayNo) : 99,
+      })
+    }
+    dailyRows.sort(
+      (a, b) =>
+        (a.advanced_order || 99) - (b.advanced_order || 99) || b.total_score - a.total_score,
+    )
+
+    // 参赛 16 支的五天总积分前 4 名，也进总决赛
+    const finalists = merged.standings.slice(0, 4).map((row) => ({
+      ...row,
+      advanced_label: '生存赛决赛晋级',
+      advanced_order: 5,
+    }))
+    const rows = [...dailyRows, ...finalists]
+    rows.forEach((row, index) => {
+      row.rank = index + 1
+    })
+    // 直进队伍补上队标（从 index.json 的全局队标表里查）
+    const logos = await api.teamLogos()
+    const direct = PGC2026_DIRECT_ENTRIES.map((entry) => ({
+      team_name: entry.team,
+      reason: entry.reason,
+      team_image_url: logos[entry.team] || '',
+      // 只用于套「已晋级」的绿底，这个表格不显示徽章
+      advanced_label: '直进',
+    }))
+    stageData.value = {
+      standings: [],
+      matches: [],
+      advanced: rows,
+      direct,
+      advancedOnly: true,
+    }
+  } catch (err) {
+    ElMessage.error(err.message)
+    stageData.value = null
+  } finally {
+    stageLoading.value = false
+  }
+}
+
 async function selectStage(stageId) {
   const group = groups.value.find((g) => String(g.id) === activeGroup.value)
   const stage = group && group.stages.find((s) => String(s.id) === String(stageId))
@@ -385,6 +558,26 @@ async function selectStage(stageId) {
     return
   }
   activeStage.value = String(stage.id)
+
+  // PGC 2026 的生存赛决赛：显示的是 16 支队伍五天的总积分，不是决赛单天
+  if (isPgcSurvival(group) && stage.name === SURVIVAL_FINAL_NAME) {
+    stageLoading.value = true
+    openMatches.value = []
+    try {
+      // 天冠军只从 Day1~Day4 里选，决赛当天不算（它自己就在这张总榜里）
+      const dayStages = group.stages.filter((s) => !s.empty && s.name !== SURVIVAL_FINAL_NAME)
+      const allStages = group.stages.filter((s) => !s.empty)
+      const dayIds = new Set(dayStages.map((s) => String(s.id)))
+      const list = await Promise.all(allStages.map((s) => loadStage(s.id)))
+      stageData.value = mergeStages(list, true, dayIds)
+    } catch (err) {
+      ElMessage.error(err.message)
+      stageData.value = null
+    } finally {
+      stageLoading.value = false
+    }
+    return
+  }
 
   const cached = stageCache.value && stageCache.value[String(stage.id)]
   if (cached) {
@@ -409,6 +602,11 @@ async function selectStage(stageId) {
 
 function onGroupChange(name) {
   const group = groups.value.find((g) => String(g.id) === String(name))
+  // PGC 2026 生存赛默认落在「已晋级队伍」
+  if (isPgcSurvival(group)) {
+    selectAdvanced()
+    return
+  }
   if (group && group.stages.length) {
     selectStage(group.stages[0].id)
   } else {
@@ -595,6 +793,11 @@ watch(() => props.tournamentId, load)
   margin-left: 4px;
   border-style: dashed;
   font-weight: 600;
+}
+
+.stage-chip--bold {
+  font-weight: 700;
+  border-width: 1.5px;
 }
 
 .stage-chip--total.active {
