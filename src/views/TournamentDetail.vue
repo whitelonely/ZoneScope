@@ -94,7 +94,11 @@
                 >
                   <h3 class="zs-section-title">已晋级</h3>
                   <div class="zs-card table-wrap">
-                    <StandingTable :rows="stageData.advanced" :rank-width="128" />
+                    <StandingTable
+                      :rows="stageData.advanced"
+                      :rank-width="128"
+                      :show-wwcd="!isAdvancedView"
+                    />
                   </div>
                 </div>
 
