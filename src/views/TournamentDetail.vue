@@ -623,8 +623,15 @@ async function load() {
     groups.value = (mergeSurvivalFinal(data.groups) || []).map(fillPgcSurvivalSlots)
     stageCache.value = data.stages || null
     if (groups.value.length) {
-      activeGroup.value = String(groups.value[0].id)
-      await selectStage(groups.value[0].stages[0].id)
+      // PGC 2026 默认落在「生存赛」，其余赛事还是第一个大阶段
+      const defaultGroup =
+        groups.value.find((g) => isPgcSurvival(g)) || groups.value[0]
+      activeGroup.value = String(defaultGroup.id)
+      if (isPgcSurvival(defaultGroup)) {
+        await selectAdvanced()
+      } else {
+        await selectStage(defaultGroup.stages[0].id)
+      }
     }
   } catch (err) {
     ElMessage.error(err.message)
