@@ -220,6 +220,12 @@ function isPgcSurvival(group) {
   return /SURVIVAL/i.test(name) && !/FINAL/i.test(name)
 }
 
+// PGC 2026 的总决赛（Grand Finals），共 3 天
+function isPgcGrandFinals(group) {
+  if (!isPgc2026()) return false
+  return /GRAND\s*FINALS?/i.test(String(group && group.name ? group.name : ''))
+}
+
 function allowTotal(group) {
   if (isPgcSurvival(group)) return true // 前四天要累计
   if (isPgc2026() && /SURVIVAL/i.test(String(group && group.name ? group.name : ''))) return false
@@ -227,7 +233,9 @@ function allowTotal(group) {
 }
 
 function totalLabel(group) {
-  return isPgcSurvival(group) ? '前四天总积分' : '总积分'
+  if (isPgcSurvival(group)) return '前四天总积分'
+  if (isPgcGrandFinals(group)) return '决赛总积分'
+  return '总积分'
 }
 
 // PGC 2026 的累计只算前四天，不把生存赛决赛算进去
@@ -272,6 +280,30 @@ function fillPgcSurvivalSlots(group) {
   }
   group.stages = PGC_SURVIVAL_SLOTS.map(
     (name) => byName.get(name.toLowerCase()) || { id: `pgc-slot-${name}`, name, empty: true },
+  )
+  return group
+}
+
+// PGC 2026 总决赛固定 3 天，缺的先用占位补齐
+const PGC_GRAND_FINALS_SLOTS = ['Day 1', 'Day 2', 'Day 3']
+
+function fillPgcGrandFinalsSlots(group) {
+  if (!isPgcGrandFinals(group) || !group || !Array.isArray(group.stages)) return group
+  if (!group.stages.length) {
+    group.stages = PGC_GRAND_FINALS_SLOTS.map((name) => ({
+      id: `pgc-gf-slot-${name}`,
+      name,
+      empty: true,
+    }))
+    return group
+  }
+  const byName = new Map()
+  for (const s of group.stages) {
+    byName.set(String(s.name || '').trim().toLowerCase(), s)
+  }
+  group.stages = PGC_GRAND_FINALS_SLOTS.map(
+    (name) =>
+      byName.get(name.toLowerCase()) || { id: `pgc-gf-slot-${name}`, name, empty: true },
   )
   return group
 }
@@ -464,6 +496,10 @@ async function selectTotal() {
   try {
     // PGC 2026 的生存赛只累计前四天，生存赛决赛单独算；且剔除每天的第一名
     const stagesOfGroup = totalStages(group).filter((s) => !s.empty)
+    if (!stagesOfGroup.length) {
+      stageData.value = null
+      return
+    }
     const list = await Promise.all(stagesOfGroup.map((s) => loadStage(s.id)))
     stageData.value = mergeStages(list, isPgcSurvival(group))
   } catch (err) {
@@ -611,6 +647,11 @@ function onGroupChange(name) {
     selectAdvanced()
     return
   }
+  // PGC 2026 总决赛默认落在「决赛总积分」
+  if (isPgcGrandFinals(group)) {
+    selectTotal()
+    return
+  }
   if (group && group.stages.length) {
     selectStage(group.stages[0].id)
   } else {
@@ -623,15 +664,19 @@ async function load() {
   try {
     const data = await api.tournament(props.tournamentId)
     tournament.value = data.tournament
-    // PGC 2026：把「生存赛决赛」并进「生存赛」，再用占位补齐 6 个入口
-    groups.value = (mergeSurvivalFinal(data.groups) || []).map(fillPgcSurvivalSlots)
+    // PGC 2026：把「生存赛决赛」并进「生存赛」，再给生存赛/总决赛补齐占位入口
+    groups.value = (mergeSurvivalFinal(data.groups) || [])
+      .map(fillPgcSurvivalSlots)
+      .map(fillPgcGrandFinalsSlots)
     stageCache.value = data.stages || null
     if (groups.value.length) {
-      // PGC 2026 默认落在「生存赛」，其余赛事还是第一个大阶段
+      // PGC 2026 默认落在「总决赛 → 决赛总积分」，其余赛事还是第一个大阶段
       const defaultGroup =
-        groups.value.find((g) => isPgcSurvival(g)) || groups.value[0]
+        groups.value.find((g) => isPgcGrandFinals(g)) || groups.value[0]
       activeGroup.value = String(defaultGroup.id)
-      if (isPgcSurvival(defaultGroup)) {
+      if (isPgcGrandFinals(defaultGroup)) {
+        await selectTotal()
+      } else if (isPgcSurvival(defaultGroup)) {
         await selectAdvanced()
       } else {
         await selectStage(defaultGroup.stages[0].id)
